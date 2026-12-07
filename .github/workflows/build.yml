@@ -1,0 +1,64 @@
+name: Build Snake IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Install ldid
+        run: brew install ldid
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Build (device, unsigned)
+        run: |
+          xcodebuild \
+            -project Snake.xcodeproj \
+            -scheme Snake \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA with ldid fake signature
+        run: |
+          set -e
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "Snake.app" -type d)
+          echo "APP=$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/Snake.app
+          ldid -S Payload/Snake.app/Snake
+          zip -qry Snake.ipa Payload
+          ls -lh Snake.ipa
+
+      - name: Publish IPA to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v1.0.0 Snake.ipa \
+            --title "Snake IPA (TrollStore)" \
+            --notes "Snake IPA, ldid fake signed, install via TrollStore. Bundle ID: com.workbuddy.snake" \
+            || gh release upload v1.0.0 Snake.ipa --clobber
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SnakeIPA
+          path: Snake.ipa
